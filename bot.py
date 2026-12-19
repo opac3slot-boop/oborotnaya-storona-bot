@@ -1,6 +1,10 @@
 
 import asyncio
 import os
+from pathlib import Path
+from io import BytesIO
+
+from PIL import Image, ImageOps
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
@@ -9,17 +13,24 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardMarkup,
     InlineKeyboardButton,
+    BufferedInputFile,
+    InputMediaPhoto,
 )
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 
 
-# Токен берётся из переменной окружения BOT_TOKEN
+# ==================================================
+# НАСТРОЙКИ
+# ==================================================
+
 TOKEN = os.getenv("BOT_TOKEN")
 
 if not TOKEN:
     raise RuntimeError("Не задана переменная окружения BOT_TOKEN")
 
+BASE_DIR = Path(__file__).parent
+PHOTO_DIR = BASE_DIR / "photos"
 
 bot = Bot(
     token=TOKEN,
@@ -28,212 +39,175 @@ bot = Bot(
 
 dp = Dispatcher()
 
-# Состояние пользователей в памяти:
-# completed — количество пройденных ситуаций
-# current — номер открытой ситуации
-# mode — режим прохождения или просмотра меню
+# Состояния пользователей
 users = {}
 
 
-# --------------------------------------------------
-# ТЕКСТЫ ЧЕТЫРЁХ СИТУАЦИЙ
-# --------------------------------------------------
+# ==================================================
+# ИСТОРИИ
+# ==================================================
 
-situations = [
-    {
-        "title": "Ситуация 1. Обманчивая привлекательность",
-
-        "intro": (
-            "Тебе обещают эйфорию, лёгкость, свободу от проблем "
-            "и ощущения, которых ты никогда раньше не испытывал. "
-            "Говорят, что это возможность ненадолго забыть обо всём "
-            "плохом и почувствовать себя по-настоящему счастливым. "
-            "Кажется, что ты просто получишь удовольствие "
-            "и вернёшься к привычной жизни."
+stories = {
+    "mac": {
+        "name": "Мак Миллер",
+        "years": "1992–2018",
+        "color": "mac_miller_color.jpg",
+        "bw": "mac_miller_bw.jpg",
+        "bio": (
+            "Американский рэпер и музыкальный продюсер. "
+            "Получил известность благодаря альбому "
+            "<i>Blue Slide Park</i>, который возглавил "
+            "американский чарт Billboard 200. "
+            "Выпустил несколько успешных альбомов "
+            "и стал заметной фигурой хип-хоп-сцены."
         ),
-
-        "reverse": (
-            "Эйфория не длится вечно. За ней могут прийти паника, "
-            "мучительная тревога, спутанность сознания, галлюцинации "
-            "и состояние, при котором ты перестаёшь понимать, "
-            "что происходит вокруг.\n\n"
-            "Организм может отреагировать тяжёлым отравлением, "
-            "судорогами, нарушением сердечного ритма или остановкой "
-            "дыхания. Ты не знаешь, как именно вещество подействует "
-            "на твой организм, что в нём содержится и какой окажется "
-            "реакция.\n\n"
-            "Иногда цена нескольких часов мнимого удовольствия — "
-            "необратимый вред здоровью или собственная жизнь."
-        ),
+        "death": (
+            "Умер в возрасте 26 лет. Причиной смерти стала "
+            "случайная передозировка: в организме обнаружили "
+            "фентанил, кокаин и алкоголь."
+        )
     },
 
-    {
-        "title": "Ситуация 2. Разрушение здоровья",
-
-        "intro": (
-            "Ты смотришь на человека, который употребляет наркотики, "
-            "и не замечаешь ничего необычного. Он общается, смеётся, "
-            "ходит на учёбу, занимается привычными делами. "
-            "Кажется, что разговоры о разрушительных последствиях "
-            "сильно преувеличены."
+    "philip": {
+        "name": "Филип Сеймур Хоффман",
+        "years": "1967–2014",
+        "color": "philip_seymour_color.jpg",
+        "bw": "philip_seymour_bw.jpg",
+        "bio": (
+            "Американский актёр и режиссёр. "
+            "Лауреат премии «Оскар» за роль в фильме "
+            "<i>Капоте</i>. Снимался в фильмах "
+            "<i>Голодные игры</i>, <i>Мастер</i> "
+            "и многих других известных картинах."
         ),
-
-        "reverse": (
-            "Последствия не всегда появляются сразу и не всегда "
-            "заметны окружающим. Но наркотики способны разрушать "
-            "здоровье изнутри: повреждать сердце, печень, почки "
-            "и нервную систему, нарушать работу мозга, ухудшать "
-            "память и способность концентрироваться.\n\n"
-            "Могут развиваться тяжёлые психические расстройства, "
-            "хронические заболевания и нарушения работы внутренних "
-            "органов. Человек постепенно теряет силы, привычную "
-            "активность и возможность жить так, как раньше.\n\n"
-            "Некоторые повреждения организма остаются даже после "
-            "прекращения употребления."
-        ),
+        "death": (
+            "Умер в возрасте 46 лет. Причиной смерти стала "
+            "острая смешанная интоксикация наркотическими "
+            "веществами, включая героин, кокаин, амфетамины "
+            "и бензодиазепины."
+        )
     },
 
-    {
-        "title": "Ситуация 3. Потеря контроля",
-
-        "intro": (
-            "«Я смогу остановиться, когда захочу».\n\n"
-            "Ты уверен, что употребление не станет частью твоей жизни. "
-            "Сегодня один раз, завтра — ничего. Ты считаешь, что "
-            "всегда сможешь принять решение и отказаться."
+    "gorhenev": {
+        "name": "Михаил Горшенёв",
+        "years": "1973–2013",
+        "color": "gorhenev_color.jpg",
+        "bw": "gorhenev_bw.jpg",
+        "bio": (
+            "Российский музыкант, вокалист и лидер группы "
+            "«Король и Шут». Один из самых узнаваемых "
+            "исполнителей российской панк-рок-сцены. "
+            "Группа получила широкую известность благодаря "
+            "своему необычному стилю и музыкальным историям."
         ),
-
-        "reverse": (
-            "Зависимость постепенно меняет приоритеты человека. "
-            "То, что раньше было случайным экспериментом, может "
-            "превратиться в навязчивую потребность.\n\n"
-            "Желание употребить начинает вытеснять учёбу, работу, "
-            "увлечения и отношения с близкими. Человек может тратить "
-            "последние деньги на вещество, обманывать родных, "
-            "отдаляться от друзей и терять интерес ко всему, "
-            "что раньше имело значение.\n\n"
-            "Даже когда он осознаёт разрушительность происходящего, "
-            "самостоятельно остановиться бывает крайне трудно. "
-            "Зависимость — не вопрос силы воли, а серьёзное состояние, "
-            "требующее профессиональной помощи."
-        ),
+        "death": (
+            "Умер в возрасте 39 лет. Согласно заключению "
+            "следствия, причиной смерти стала токсическая "
+            "кардиомиопатия с острой сердечной недостаточностью. "
+            "Отмечалось употребление алкоголя и морфина."
+        )
     },
 
-    {
-        "title": "Ситуация 4. Влияние окружения",
-
-        "intro": (
-            "Тебе говорят: «Не бойся, все пробовали», "
-            "«Ты что, слабый?», «Ничего страшного не случится».\n\n"
-            "Не хочется выглядеть чужим среди знакомых. Ты боишься "
-            "насмешек, осуждения или того, что тебя перестанут "
-            "принимать в компании."
+    "angus": {
+        "name": "Ангус Клауд",
+        "years": "1998–2023",
+        "color": "angus_cloud_color.jpg",
+        "bw": "angus_cloud_bw.jpg",
+        "bio": (
+            "Американский актёр, получивший известность "
+            "благодаря роли Фезко в сериале <i>Эйфория</i>. "
+            "Его персонаж стал одним из самых запоминающихся "
+            "героев проекта."
         ),
-
-        "reverse": (
-            "Люди, которые убеждают тебя попробовать наркотики, "
-            "не будут жить с последствиями вместо тебя. Они не смогут "
-            "принять на себя вред, причинённый твоему здоровью, "
-            "не вернут потерянное время и не восстановят разрушенные "
-            "отношения.\n\n"
-            "Чужое одобрение может оказаться временным, а последствия "
-            "твоего решения — долгосрочными. Не позволяй нескольким "
-            "минутам давления определять то, каким будет твоё будущее.\n\n"
-            "Отказ не делает тебя слабым. Иногда именно способность "
-            "сказать «нет» требует настоящей смелости."
-        ),
+        "death": (
+            "Умер в возрасте 25 лет. Причиной смерти стала "
+            "случайная острая интоксикация в результате "
+            "совместного воздействия фентанила, кокаина, "
+            "метамфетамина и бензодиазепинов."
+        )
     },
-]
+
+    "lilpeep": {
+        "name": "Lil Peep",
+        "years": "1996–2017",
+        "color": "lil_peep_color.jpg",
+        "bw": "lil_peep_bw.jpg",
+        "bio": (
+            "Американский рэпер и автор песен. "
+            "Стал одним из представителей жанра emo rap. "
+            "Его музыка объединила элементы хип-хопа, "
+            "рока и эмо-культуры. После смерти его творчество "
+            "получило ещё большую известность."
+        ),
+        "death": (
+            "Умер в возрасте 21 года. Причиной смерти стала "
+            "случайная передозировка фентанилом и алпразоламом."
+        )
+    }
+}
 
 
-# --------------------------------------------------
-# ИТОГОВОЕ СООБЩЕНИЕ
-# --------------------------------------------------
+# ==================================================
+# ТЕКСТЫ СООБЩЕНИЙ
+# ==================================================
 
-final_text = (
-    "<b>Ты увидел обратную сторону.</b>\n\n"
-    "За обещаниями эйфории может скрываться отравление. "
-    "За уверенностью в собственном контроле — зависимость. "
-    "За желанием быть принятым — решение, последствия которого "
-    "придётся переживать тебе, а не тем, кто тебя уговаривал.\n\n"
-    "Наркотики не решают проблемы. Они способны создавать новые — "
-    "гораздо более тяжёлые.\n\n"
-    "Не проверяй на себе то, о чём предупреждает обратная сторона.\n\n"
+WELCOME_TEXT = (
+    "<b>ОБОРОТНАЯ СТОРОНА</b>\n\n"
+    "Привет!\n\n"
+    "Перед тобой истории известных людей, "
+    "которые добились успеха в музыке и кино.\n\n"
+    "Узнай их поближе и посмотри на их судьбы "
+    "с другой стороны.\n\n"
+    "<i>Помни об обратной стороне.</i>"
+)
+
+STORIES_TEXT = (
+    "<b>Ты знаешь этих людей?</b>\n\n"
+    "Выбери одного из них, чтобы узнать его историю."
+)
+
+FINAL_TEXT = (
+    "<b>Оборотная сторона</b>\n\n"
+    "У каждого из них был талант, признание и будущее. "
+    "Они могли создавать, вдохновлять и жить дальше. "
+    "Но наркотики оборвали их истории.\n\n"
+    "Не позволяй им оборвать твою. "
     "<b>Помни об обратной стороне.</b>"
 )
 
+CONTACTS_TEXT = (
+    "<b>Куда обратиться за помощью</b>\n\n"
+    "<b>Горячие линии по вопросам зависимости</b>\n\n"
+    "<b>8 800 600-77-72</b> — Национальный "
+    "Антинаркотический Союз.\n\n"
+    "<b>8 800 301-94-60</b> — реабилитационный "
+    "центр «Новое Начало».\n\n"
+    "<b>8 800 511-36-15</b> — центр «Источник Надежды», "
+    "помощь зависимым и их близким.\n\n"
+    "<b>Государственные службы</b>\n\n"
+    "<b>8 495 637-70-70</b> — НМИЦ им. В. П. Сербского, "
+    "психологическая и психиатрическая помощь.\n\n"
+    "<b>112</b> — единый номер экстренных служб."
+)
 
-# --------------------------------------------------
+
+# ==================================================
 # КЛАВИАТУРЫ
-# --------------------------------------------------
+# ==================================================
 
-def start_keyboard():
+def main_keyboard():
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="Начать",
-                    callback_data="start"
-                )
-            ]
-        ]
-    )
-
-
-def reveal_keyboard(number):
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="Узнать обратную сторону",
-                    callback_data=f"reveal:{number}"
-                )
-            ]
-        ]
-    )
-
-
-def next_keyboard(number):
-    if number < 4:
-        text = "Следующая ситуация"
-        callback = f"next:{number}"
-    else:
-        text = "Перейти к итогу"
-        callback = "finish"
-
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text=text,
-                    callback_data=callback
-                )
-            ]
-        ]
-    )
-
-
-def menu_keyboard():
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="Ситуация 1",
-                    callback_data="open:1"
-                ),
-                InlineKeyboardButton(
-                    text="Ситуация 2",
-                    callback_data="open:2"
+                    text="Куда обратиться, если есть проблема",
+                    callback_data="contacts"
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text="Ситуация 3",
-                    callback_data="open:3"
-                ),
-                InlineKeyboardButton(
-                    text="Ситуация 4",
-                    callback_data="open:4"
+                    text="Посмотреть истории",
+                    callback_data="stories"
                 )
             ]
         ]
@@ -245,288 +219,290 @@ def contacts_keyboard():
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="Сайт Детского телефона доверия",
-                    url="https://childhelpline.ru/"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text="Сайт психологической помощи МЧС",
-                    url="https://psi.mchs.gov.ru/"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text="Вернуться к ситуациям",
-                    callback_data="menu"
+                    text="Вернуться в главное меню",
+                    callback_data="home"
                 )
             ]
         ]
     )
 
 
-# --------------------------------------------------
-# ПОКАЗ СИТУАЦИИ
-# --------------------------------------------------
+def stories_keyboard():
+    buttons = []
 
-async def show_situation(message, number):
-    situation = situations[number - 1]
+    for key, story in stories.items():
+        buttons.append([
+            InlineKeyboardButton(
+                text=story["name"],
+                callback_data=f"person:{key}"
+            )
+        ])
 
-    text = (
-        f"<b>{situation['title']}</b>\n\n"
-        f"{situation['intro']}"
+    buttons.append([
+        InlineKeyboardButton(
+            text="Главное меню",
+            callback_data="home"
+        )
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def reveal_keyboard(key):
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="Посмотреть обратную сторону",
+                    callback_data=f"reveal:{key}"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="К другим историям",
+                    callback_data="stories"
+                )
+            ]
+        ]
     )
 
-    await message.edit_text(
-        text,
-        reply_markup=reveal_keyboard(number)
+
+def after_reveal_keyboard():
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="К другим историям",
+                    callback_data="stories"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Главное меню",
+                    callback_data="home"
+                )
+            ]
+        ]
     )
 
 
-# --------------------------------------------------
-# ПРИВЕТСТВИЕ
-# --------------------------------------------------
+def final_keyboard():
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="Куда обратиться, если есть проблема",
+                    callback_data="contacts"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Вернуться к историям",
+                    callback_data="stories"
+                )
+            ]
+        ]
+    )
+
+
+# ==================================================
+# ОБРАБОТКА ФОТОГРАФИЙ
+# ==================================================
+
+def prepare_photo(filename):
+    """
+    Автоматически обрезает фотографию до квадрата 1:1.
+    Исходный файл не изменяется.
+    """
+
+    path = PHOTO_DIR / filename
+
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Не найдена фотография: {path}"
+        )
+
+    with Image.open(path) as original:
+        image = ImageOps.exif_transpose(original)
+        image = image.convert("RGB")
+
+        image = ImageOps.fit(
+            image,
+            (1080, 1080),
+            method=Image.Resampling.LANCZOS,
+            centering=(0.5, 0.4)
+        )
+
+        buffer = BytesIO()
+        image.save(buffer, format="JPEG", quality=92)
+        buffer.seek(0)
+
+        return BufferedInputFile(
+            buffer.getvalue(),
+            filename="photo.jpg"
+        )
+
+
+# ==================================================
+# ПОКАЗ ГЛАВНОГО МЕНЮ
+# ==================================================
+
+async def show_home(message):
+    await message.answer(
+        WELCOME_TEXT,
+        reply_markup=main_keyboard()
+    )
+
 
 @dp.message(CommandStart())
 async def command_start(message: Message):
-    users[message.from_user.id] = {
-        "completed": 0,
-        "current": 0,
-        "mode": "progress"
-    }
-
-    await message.answer(
-        "<b>Обратная сторона</b>\n\n"
-        "Это интерактивный проект о скрытых последствиях "
-        "употребления наркотиков.\n\n"
-        "За привлекательными обещаниями может скрываться "
-        "совсем другая реальность.\n\n"
-        "Готов узнать её?",
-        reply_markup=start_keyboard()
-    )
-
-
-# --------------------------------------------------
-# НАЧАЛО ПРОХОЖДЕНИЯ
-# --------------------------------------------------
-
-@dp.callback_query(F.data == "start")
-async def start_situations(callback: CallbackQuery):
-    user_id = callback.from_user.id
+    user_id = message.from_user.id
 
     users[user_id] = {
-        "completed": 0,
-        "current": 1,
-        "mode": "progress"
+        "viewed": set(),
+        "final_shown": False
     }
 
+    await show_home(message)
+
+
+@dp.callback_query(F.data == "home")
+async def home_callback(callback: CallbackQuery):
     await callback.answer()
-    await show_situation(callback.message, 1)
+    await show_home(callback.message)
 
 
-# --------------------------------------------------
-# РАСКРЫТИЕ ОБРАТНОЙ СТОРОНЫ
-# --------------------------------------------------
+# ==================================================
+# РАЗДЕЛ ПОМОЩИ
+# ==================================================
 
-@dp.callback_query(F.data.startswith("reveal:"))
-async def reveal_situation(callback: CallbackQuery):
-    user_id = callback.from_user.id
-    number = int(callback.data.split(":")[1])
-
-    if user_id not in users:
-        await callback.answer(
-            "Нажми «Начать», чтобы пройти проект заново.",
-            show_alert=True
-        )
-        return
-
-    situation = situations[number - 1]
-
-    user = users[user_id]
-    user["current"] = number
-
-    if user["mode"] == "progress":
-        user["completed"] = max(
-            user["completed"],
-            number
-        )
-
-    text = (
-        f"<b>{situation['title']}</b>\n\n"
-        f"<b>Обратная сторона</b>\n\n"
-        f"{situation['reverse']}"
-    )
-
+@dp.callback_query(F.data == "contacts")
+async def contacts_callback(callback: CallbackQuery):
     await callback.answer()
-
-    keyboard = (
-        next_keyboard(number)
-        if user["mode"] == "progress"
-        else InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    InlineKeyboardButton(
-                        text="Вернуться к ситуациям",
-                        callback_data="menu"
-                    )
-                ]
-            ]
-        )
-    )
-
-    await callback.message.edit_text(
-        text,
-        reply_markup=keyboard
-    )
-
-
-# --------------------------------------------------
-# ПЕРЕХОД К СЛЕДУЮЩЕЙ СИТУАЦИИ
-# --------------------------------------------------
-
-@dp.callback_query(F.data.startswith("next:"))
-async def next_situation(callback: CallbackQuery):
-    user_id = callback.from_user.id
-
-    if user_id not in users:
-        await callback.answer("Начни прохождение заново.")
-        return
-
-    previous_number = int(callback.data.split(":")[1])
-    next_number = previous_number + 1
-
-    users[user_id]["current"] = next_number
-
-    await callback.answer()
-    await show_situation(callback.message, next_number)
-
-
-# --------------------------------------------------
-# ИТОГ И ОТДЕЛЬНОЕ СООБЩЕНИЕ С КОНТАКТАМИ
-# --------------------------------------------------
-
-@dp.callback_query(F.data == "finish")
-async def finish_situations(callback: CallbackQuery):
-    user_id = callback.from_user.id
-
-    if user_id not in users or users[user_id]["completed"] < 4:
-        await callback.answer(
-            "Сначала пройди все четыре ситуации.",
-            show_alert=True
-        )
-        return
-
-    await callback.answer()
-
-    # Отправляем общий итог отдельным сообщением
-    await callback.message.answer(final_text)
-
-    # После итога автоматически отправляем контакты
-    contacts_text = (
-        "<b>Если проблема коснулась тебя или твоего близкого</b>\n\n"
-        "Не оставайся с проблемой один на один. Неважно, "
-        "столкнулся ли ты с употреблением сам или переживаешь "
-        "за другого человека, — помощь можно получить.\n\n"
-
-        "<b>1. Экстренная помощь</b>\n"
-        "<b>112</b> — единый номер экстренных служб.\n"
-        "Если есть угроза жизни, человек потерял сознание, "
-        "испытывает трудности с дыханием или есть подозрение "
-        "на отравление — звони немедленно.\n\n"
-
-        "<b>2. Психологическая поддержка</b>\n"
-        "<b>8 800 2000-122</b> — бесплатный и анонимный "
-        "круглосуточный телефон доверия для детей, подростков "
-        "и родителей.\n"
-        "<b>124</b> — короткий номер Детского телефона доверия "
-        "с мобильного телефона.\n\n"
-
-        "<b>+7 (495) 989-50-50</b> — телефон экстренной "
-        "психологической помощи МЧС России. Работает круглосуточно.\n\n"
-
-        "<b>3. Помощь при зависимости</b>\n"
-        "Если ты или твой близкий столкнулись с наркотической "
-        "зависимостью, можно обратиться в государственный "
-        "наркологический диспансер по месту жительства. "
-        "Специалисты помогут определить дальнейшие шаги "
-        "и подобрать необходимую помощь.\n\n"
-
-        "<b>Обратиться за помощью — не слабость. "
-        "Не жди, пока ситуация станет критической.</b>"
-    )
 
     await callback.message.answer(
-        contacts_text,
+        CONTACTS_TEXT,
         reply_markup=contacts_keyboard()
     )
 
-    users[user_id]["mode"] = "finished"
 
+# ==================================================
+# СПИСОК ИСТОРИЙ
+# ==================================================
 
-# --------------------------------------------------
-# МЕНЮ ПРОЙДЕННЫХ СИТУАЦИЙ
-# --------------------------------------------------
-
-@dp.callback_query(F.data == "menu")
-async def open_menu(callback: CallbackQuery):
-    user_id = callback.from_user.id
-
-    if user_id not in users:
-        await callback.answer("Начни прохождение заново.")
-        return
-
-    if users[user_id]["completed"] < 4:
-        await callback.answer(
-            "Меню откроется после прохождения всех ситуаций.",
-            show_alert=True
-        )
-        return
-
-    users[user_id]["mode"] = "menu"
-
+@dp.callback_query(F.data == "stories")
+async def stories_callback(callback: CallbackQuery):
     await callback.answer()
 
     await callback.message.answer(
-        "<b>Выбери ситуацию, к которой хочешь вернуться.</b>",
-        reply_markup=menu_keyboard()
+        STORIES_TEXT,
+        reply_markup=stories_keyboard()
     )
 
 
-@dp.callback_query(F.data.startswith("open:"))
-async def open_selected_situation(callback: CallbackQuery):
-    user_id = callback.from_user.id
-    number = int(callback.data.split(":")[1])
+# ==================================================
+# ОТКРЫТИЕ ИСТОРИИ
+# ==================================================
 
-    if user_id not in users:
-        await callback.answer("Начни прохождение заново.")
+@dp.callback_query(F.data.startswith("person:"))
+async def person_callback(callback: CallbackQuery):
+    key = callback.data.split(":", 1)[1]
+
+    if key not in stories:
+        await callback.answer("История не найдена.")
         return
 
-    if users[user_id]["completed"] < 4:
+    story = stories[key]
+
+    try:
+        photo = prepare_photo(story["color"])
+
+        await callback.answer()
+
+        await callback.message.answer_photo(
+            photo=photo,
+            caption=(
+                f"<b>{story['name']} ({story['years']})</b>\n\n"
+                f"{story['bio']}"
+            ),
+            reply_markup=reveal_keyboard(key)
+        )
+
+    except FileNotFoundError as error:
         await callback.answer(
-            "Сначала пройди все четыре ситуации.",
+            str(error),
             show_alert=True
         )
+
+
+# ==================================================
+# ПОКАЗ ОБРАТНОЙ СТОРОНЫ
+# ==================================================
+
+@dp.callback_query(F.data.startswith("reveal:"))
+async def reveal_callback(callback: CallbackQuery):
+    key = callback.data.split(":", 1)[1]
+
+    if key not in stories:
+        await callback.answer("История не найдена.")
         return
 
-    users[user_id]["mode"] = "menu"
-    users[user_id]["current"] = number
+    story = stories[key]
+    user_id = callback.from_user.id
 
-    await callback.answer()
+    if user_id not in users:
+        users[user_id] = {
+            "viewed": set(),
+            "final_shown": False
+        }
 
-    situation = situations[number - 1]
+    try:
+        photo = prepare_photo(story["bw"])
 
-    await callback.message.answer(
-        f"<b>{situation['title']}</b>\n\n"
-        f"{situation['intro']}",
-        reply_markup=reveal_keyboard(number)
-    )
+        media = InputMediaPhoto(
+            media=photo,
+            caption=(
+                f"<b>{story['name']} ({story['years']})</b>\n\n"
+                f"{story['death']}"
+            ),
+            parse_mode=ParseMode.HTML
+        )
+
+        await callback.message.edit_media(
+            media=media,
+            reply_markup=after_reveal_keyboard()
+        )
+
+        await callback.answer()
+
+        # Запоминаем просмотренную историю
+        users[user_id]["viewed"].add(key)
+
+        # После просмотра всех пяти историй
+        if (
+            len(users[user_id]["viewed"]) == len(stories)
+            and not users[user_id]["final_shown"]
+        ):
+            users[user_id]["final_shown"] = True
+
+            await callback.message.answer(
+                FINAL_TEXT,
+                reply_markup=final_keyboard()
+            )
+
+    except FileNotFoundError as error:
+        await callback.answer(
+            str(error),
+            show_alert=True
+        )
 
 
-# --------------------------------------------------
-# ЗАПУСК БОТА
-# --------------------------------------------------
+# ==================================================
+# ЗАПУСК
+# ==================================================
 
 async def main():
+    print("Бот запущен!")
     await dp.start_polling(bot)
 
 
