@@ -29,7 +29,8 @@ TOKEN = os.getenv("BOT_TOKEN")
 if not TOKEN:
     raise RuntimeError("Не задана переменная окружения BOT_TOKEN")
 
-PHOTO_DIR = Path(__file__).parent
+# Фотографии находятся в папке photos рядом с bot.py
+PHOTO_DIR = Path(__file__).parent / "photos"
 
 bot = Bot(
     token=TOKEN,
@@ -70,8 +71,8 @@ stories = {
     "philip": {
         "name": "Филип Сеймур Хоффман",
         "years": "1967–2014",
-        "color": "philip_seymour_color.jpg",
-        "bw": "philip_seymour_bw.jpg",
+        "color": "philip_color.webp",
+        "bw": "philip_bw.jpg",
         "bio": (
             "Американский актёр и режиссёр. "
             "Лауреат премии «Оскар» за роль в фильме "
@@ -90,8 +91,8 @@ stories = {
     "gorhenev": {
         "name": "Михаил Горшенёв",
         "years": "1973–2013",
-        "color": "gorhenev_color.jpg",
-        "bw": "gorhenev_bw.jpg",
+        "color": "gorhenev_color.png",
+        "bw": "gorhenev_bw.webp",
         "bio": (
             "Российский музыкант, вокалист и лидер группы "
             "«Король и Шут». Один из самых узнаваемых "
@@ -129,7 +130,7 @@ stories = {
     "lilpeep": {
         "name": "Lil Peep",
         "years": "1996–2017",
-        "color": "lil_peep_color.jpg",
+        "color": "lil_peep_color.png",
         "bw": "lil_peep_bw.jpg",
         "bio": (
             "Американский рэпер и автор песен. "
