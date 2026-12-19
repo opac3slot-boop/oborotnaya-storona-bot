@@ -29,8 +29,7 @@ TOKEN = os.getenv("BOT_TOKEN")
 if not TOKEN:
     raise RuntimeError("Не задана переменная окружения BOT_TOKEN")
 
-BASE_DIR = Path(__file__).parent
-PHOTO_DIR = BASE_DIR / "photos"
+PHOTO_DIR = Path(__file__).parent
 
 bot = Bot(
     token=TOKEN,
